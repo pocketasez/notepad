@@ -25,9 +25,10 @@ DEFAULT_ARG_FOUNTAIN = True
 DEFAULT_ARG_PARITY = False
 DEFAULT_ARG_PLAIN = False
 DEFAULT_ARG_GITIGNORED = False
+DEFAULT_ARG_BINARY = False
 DEFAULT_ARG_MANIFEST = True
 DEFAULT_ARG_TO = ""
-BLANK, DWELL, END = 0.05, 0.5, 2.0
+BLANK, DWELL, END = 0.05, 0.8, 2.0
 XZ_PRESET = 6
 XZ_MAX_BYTES = 32 * 1024 * 1024
 XZ_PROBE_BYTES = 1024 * 1024
@@ -39,6 +40,7 @@ SAMPLE = "".join(chr(c) for c in range(32, 127))
 FLAGS = (
     "--plain",
     "--no-ignore",
+    "--binary",
     "--no-manifest",
     "--parity",
     "--archive",
@@ -50,8 +52,10 @@ SWITCHES = (
     ("PARITY", "--parity", "--no-parity"),
     ("PLAIN", "--plain", "--no-plain"),
     ("GITIGNORED", "--no-ignore", "--ignore"),
+    ("BINARY", "--binary", "--no-binary"),
     ("MANIFEST", "--manifest", "--no-manifest"),
 )
+BINARY_SNIFF = 8000
 FOUNTAIN_LOSS = 8
 FOUNTAIN_ROWS = 6
 FOUNTAIN_COPIES = 3
@@ -71,6 +75,7 @@ def main() -> None:
     args = with_defaults(sys.argv[1:])
     plain = "--plain" in args
     everything = "--no-ignore" in args
+    binaries = "--binary" in args
     extra = fountain_extra(args)
     every = 0 if extra else parity_every(args)
     names = files(
@@ -81,6 +86,7 @@ def main() -> None:
             and not a.startswith(("--parity=", "--since=", "--fountain=", "--to="))
         ],
         everything,
+        binaries,
     )
     if not names:
         sys.exit("no files matched; pass globs, e.g. 'src/**/*.py'")
@@ -188,7 +194,9 @@ def paginate(
     return [*done, rows]
 
 
-def files(patterns: list[str], everything: bool = False) -> list[str]:
+def files(
+    patterns: list[str], everything: bool = False, binaries: bool = False
+) -> list[str]:
     found = set()
     for pattern in listed(patterns):
         matched = {
@@ -208,6 +216,12 @@ def files(patterns: list[str], everything: bool = False) -> list[str]:
         found -= skipped
     if everything and found:
         say("--no-ignore: gitignored files drawn; check the manifest before sharing")
+    if not binaries:
+        for name in sorted(
+            (f for f in found if is_binary(f)), key=lambda f: f.split("/")
+        ):
+            say(f"{name}: binary, not drawn; --binary draws it")
+            found.discard(name)
     return sorted(found, key=lambda f: f.split("/"))
 
 
@@ -257,6 +271,11 @@ def text_drawable(data: bytes) -> bool:
     if data and not data.endswith(b"\n"):
         return False
     return re.search("[\x00-\x09\x0b-\x1f\x7f-\x9f]", text) is None
+
+
+def is_binary(name: str) -> bool:
+    with open(name, "rb") as fh:
+        return b"\0" in fh.read(BINARY_SNIFF)
 
 
 def rows_of(head: str, lines: list[str], width: int) -> list[str]:
@@ -376,6 +395,7 @@ def manifest(args: list[str], names: list[str], cols: int, lines: int) -> bytes:
         "manifest": 1,
         "duh": {"python": sys.version.split()[0]},
         "argv": args,
+        "cwd": os.getcwd(),
         "started": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
         "window": [cols, lines],
         "warnings": WARNINGS,
