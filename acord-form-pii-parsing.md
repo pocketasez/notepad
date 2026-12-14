@@ -7,10 +7,10 @@ updated: 2026-10-31
 
 # Deep Research: Deterministic ACORD Form Parsing, Non-AI PII Redaction, and Claude Vision Tiling (`fe_tools/acord` & `fe_tools/redact`)
 
-- **Log:** `~/me/docs/log/20261031_221222_DEEP_RESEARCH_multi-bigbang-modern-fe-tools_acord-form-pii-parsing.md`
-- **Report batch:** `~/me/docs/reports/20261031-221222_multi-bigbang-modern-fe-tools_deep-research-acord-form-pii-parsing/report.md`
-- **Adjudication ledger:** `~/me/docs/reports/20261031-221222_multi-bigbang-modern-fe-tools_deep-research-acord-form-pii-parsing/verified-claims.json` (`24 confirmed`, `1 killed`, `0 unverified`)
-- **Prior research compared:** `~/me/docs/research/acord125-pii-redaction.md`
+- **Log:** `~/me/home/docs/log/20261031_221222_DEEP_RESEARCH_multi-bigbang-modern-fe-tools_acord-form-pii-parsing.md`
+- **Report batch:** `~/me/home/docs/reports/20261031-221222_multi-bigbang-modern-fe-tools_deep-research-acord-form-pii-parsing/report.md`
+- **Adjudication ledger:** `~/me/home/docs/reports/20261031-221222_multi-bigbang-modern-fe-tools_deep-research-acord-form-pii-parsing/verified-claims.json` (`24 confirmed`, `1 killed`, `0 unverified`)
+- **Prior research compared:** `~/me/home/docs/research/acord125-pii-redaction.md`
 
 ## Glossary of industry terms
 
@@ -23,9 +23,9 @@ updated: 2026-10-31
 | **Glyph-Positioning Side-Channel *(dominant)*** | Typographic Layout Leakage, Bounding-Box Entropy Leakage | Information leakage caused by retaining original character bounding boxes, advances, or subpixel spacing adjustments in document layout metadata after obscuring visual text. | Ensuring redacted ACORD text fields (`fe_tools/redact/label_bars.py`) do not preserve original advance widths that allow dictionary-based deredaction. |
 | **Visual Token Decomposition *(dominant)*** | Patch-Based Vision Encoding, Image Patching | The partitioning of raster images into fixed-dimension pixel blocks where each individual block is encoded as a discrete token within a multimodal language model visual context budget. | Calculating token costs (`28x28` patches -> `1,568` tokens at `784x1568`) and scaling rasterized ACORD pages for Claude Haiku/Sonnet vision extraction (`fe_tools/acord/pipeline_render.py`). |
 
-## Comparison with prior research (`~/me/docs/research/acord125-pii-redaction.md`)
+## Comparison with prior research (`~/me/home/docs/research/acord125-pii-redaction.md`)
 
-- **Background context (`~/me/docs/research/acord125-pii-redaction.md`, not verified by this run):** Outlined a 4-way page router for ACORD 125 PDFs (fillable AcroForm field blanking, flattened vector coordinate redaction, OpenCV template registration for scans, and fail-closed quarantine), measured `/AP` appearance stream leaks when blanking `/V` alone, tested `python-stdnum` and `Presidio` (`NoOpNlpEngine`), and specified `img2pdf` lossless containerization.
+- **Background context (`~/me/home/docs/research/acord125-pii-redaction.md`, not verified by this run):** Outlined a 4-way page router for ACORD 125 PDFs (fillable AcroForm field blanking, flattened vector coordinate redaction, OpenCV template registration for scans, and fail-closed quarantine), measured `/AP` appearance stream leaks when blanking `/V` alone, tested `python-stdnum` and `Presidio` (`NoOpNlpEngine`), and specified `img2pdf` lossless containerization.
 - **Confirmed and extended by this 3-vote run:**
   - Officially verifies ACORD eForms as Adobe XML Forms Architecture (XFA) containers carrying standardized XML `eLabels` (`https://www.acord.org/forms-pages/eforms`) and hierarchical `F[0].P1[0].FieldName_A[0]` field syntax (`https://github.com/markwalters2/acord-filler/blob/main/README.md`).
   - Confirms that retaining bounding-box dimensions or character-positioning metadata leaks upwards of 15 bits of entropy per entity (`https://arxiv.org/abs/2206.02285`), exposing `fe_tools/redact/label_bars.py`'s word-tight `fit_fontsize` replacement (`[REDACTED-EMAIL] 8`) to width side-channel attacks.

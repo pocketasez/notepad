@@ -7,10 +7,10 @@ updated: 2026-11-01
 
 # Deep Research: Non-AI and Non-AI OCR Strategies for ACORD PDF & XLSX SOV Data Extraction (`fe_tools/acord` & `fe_tools/standardize`)
 
-- **Log:** `~/me/docs/log/20261101_095325_DEEP_RESEARCH_multi-bigbang-modern-fe-tools_acord-sov-non-ai-extraction.md`
-- **Report batch:** `~/me/docs/reports/20261101-095325_multi-bigbang-modern-fe-tools_deep-research-acord-sov-non-ai-extraction/report.md`
-- **Adjudication ledger:** `~/me/docs/reports/20261101-095325_multi-bigbang-modern-fe-tools_deep-research-acord-sov-non-ai-extraction/verified-claims.json` (`24 confirmed`, `1 killed`, `0 unverified`)
-- **Prior research compared:** `~/me/docs/deep-research/acord-form-pii-parsing.md`
+- **Log:** `~/me/home/docs/log/20261101_095325_DEEP_RESEARCH_multi-bigbang-modern-fe-tools_acord-sov-non-ai-extraction.md`
+- **Report batch:** `~/me/home/docs/reports/20261101-095325_multi-bigbang-modern-fe-tools_deep-research-acord-sov-non-ai-extraction/report.md`
+- **Adjudication ledger:** `~/me/home/docs/reports/20261101-095325_multi-bigbang-modern-fe-tools_deep-research-acord-sov-non-ai-extraction/verified-claims.json` (`24 confirmed`, `1 killed`, `0 unverified`)
+- **Prior research compared:** `~/me/home/docs/deep-research/acord-form-pii-parsing.md`
 
 ## Glossary of industry terms
 
@@ -27,9 +27,9 @@ updated: 2026-11-01
 | **USPS Publication 28 Standardization *(dominant)*** | Postal Addressing Standards, C1 Street Suffix Normalization | The official United States Postal Service standard for parsing and normalizing street suffix abbreviations, directionals, and secondary unit designators. | Splitting single-column SOV addresses into `line1`, `city`, `state`, and `zip` in `fe_tools/standardize/locations_mock.py:177-185`. |
 | **ISO Construction Classification *(dominant)*** | ISO CLM Construction Codes 1-6, COPE Construction Classes | The six standardized commercial property building construction codes defined by the ISO Commercial Lines Manual from Frame (Code 1) to Fire Resistive (Code 6). | Canonicalizing raw `construction_type` strings in `fe_tools/standardize/locations_mock.py:131`. |
 
-## Comparison with prior research (`~/me/docs/deep-research/acord-form-pii-parsing.md`)
+## Comparison with prior research (`~/me/home/docs/deep-research/acord-form-pii-parsing.md`)
 
-- **Background context (`~/me/docs/deep-research/acord-form-pii-parsing.md`, not verified by this run):** Investigated Page Stream Segmentation (`cut`/`continue`) for multi-form PDF splitting, deterministic PII scrubbing (`doc.scrub()`, `apply_redactions`, `python-stdnum`), OpenCV RANSAC homography for scan registration, and Anthropic Claude's `28x28`-pixel visual token geometry (`784x1568` = `1,568` tokens).
+- **Background context (`~/me/home/docs/deep-research/acord-form-pii-parsing.md`, not verified by this run):** Investigated Page Stream Segmentation (`cut`/`continue`) for multi-form PDF splitting, deterministic PII scrubbing (`doc.scrub()`, `apply_redactions`, `python-stdnum`), OpenCV RANSAC homography for scan registration, and Anthropic Claude's `28x28`-pixel visual token geometry (`784x1568` = `1,568` tokens).
 - **Confirmed and extended by this 3-vote run:**
   - Shifts from PII redaction and preparing JPEGs for Claude vision to **replacing the Claude extraction stage itself** with deterministic non-AI extraction across ACORD PDFs and XLSX SOV workbooks.
   - Verifies interactive PDF `/AcroForm` field dictionaries (`/FT`, `/T`, `/V`, `/DV`, `https://pypdf.readthedocs.io/en/latest/user/forms.html`), `/XFA` XML Data Packages, and PyMuPDF button widget state inspection (`Widget.button_states()`, `Widget.on_state()`, `https://pymupdf.readthedocs.io/en/latest/widget.html`).
