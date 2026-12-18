@@ -65,6 +65,7 @@ FOUNTAIN_C, FOUNTAIN_DELTA = 0.1, 0.5
 ARCHIVE = "duh.take.tar"
 MANIFEST = "duh.manifest.json"
 WARNINGS: list[str] = []
+MAGIC = re.compile(r"[*?\[]")
 BIN_LOUD = 256 * 1024
 
 
@@ -198,22 +199,37 @@ def files(
     patterns: list[str], everything: bool = False, binaries: bool = False
 ) -> list[str]:
     found = set()
+    literal = set()
+    unread: set[str] = set()
+    skipped: set[str] = set()
     for pattern in listed(patterns):
-        matched = {
-            f
-            for expanded in braces(pattern)
-            for f in (
-                g.replace(os.sep, "/")
-                for g in glob.glob(expanded, recursive=True, include_hidden=True)
-            )
-            if os.path.isfile(f) and ".git" not in f.split("/")
-        }
+        matched = set()
+        for expanded in braces(pattern):
+            if everything:
+                got = glob.glob(expanded, recursive=True, include_hidden=True)
+            elif not MAGIC.search(expanded):
+                got = [expanded]
+            else:
+                got = listing(expanded, skipped, unread)
+            for f in (g.replace(os.sep, "/") for g in got):
+                if os.path.isfile(f) and ".git" not in f.split("/"):
+                    matched.add(f)
+                    if not everything and not MAGIC.search(expanded):
+                        literal.add(f)
         if not matched:
             say(f"{pattern}: matched nothing")
         found |= matched
-    if not everything and (skipped := ignored(found)):
-        say(f"{len(skipped)} gitignored file(s) not drawn; --no-ignore draws them")
+    if not everything:
+        skipped |= ignored(literal)
         found -= skipped
+        if skipped:
+            more = f" ({len(unread)} gitignored folder(s) not read)" if unread else ""
+            say(
+                f"{len(skipped)} gitignored file(s) not drawn; --no-ignore draws them"
+                + more
+            )
+        elif unread:
+            say(f"{len(unread)} gitignored folder(s) not read; --no-ignore reads them")
     if everything and found:
         say("--no-ignore: gitignored files drawn; check the manifest before sharing")
     if not binaries:
@@ -335,6 +351,152 @@ def braces(pattern: str) -> list[str]:
     ]
 
 
+def listing(pattern: str, skipped: set[str], unread: set[str]) -> list[str]:
+    pattern, root, tail = split_root(pattern, os.sep)
+    reach = None if "**" in pattern else tail
+    flags = re.IGNORECASE if folds_case() else 0
+    want = re.compile(translate(pattern, recursive=True, include_hidden=True), flags)
+    if not os.path.isdir(root or "."):
+        return []
+    top = repo_top(os.path.abspath(root or "."))
+    have = repo_files(root) if top else None
+    quiet: list[str] = []
+    if have is None:
+        got = walk(root, reach, top is None, quiet)
+    else:
+        got, quiet = list(have[0]), list(have[1])
+    base = len(root.rstrip("/").split("/")) if root else 0
+    for entry in quiet:
+        if not entry.endswith("/"):
+            if want.fullmatch(entry):
+                skipped.add(entry)
+        elif reach is None or len(entry.rstrip("/").split("/")) - base < reach:
+            unread.add(entry)
+    return [f for f in got if want.fullmatch(f)]
+
+
+def split_root(pattern: str, sep: str) -> tuple[str, str, int]:
+    if sep != "/":
+        pattern = pattern.replace(sep, "/")
+    parts = pattern.split("/")
+    k = next(n for n, p in enumerate(parts) if MAGIC.search(p))
+    root = "/".join(parts[:k]) or ("/" if k and parts[0] == "" else "")
+    if re.fullmatch(r"[A-Za-z]:", root):
+        root += "/"
+    return pattern, root, len(parts) - k
+
+
+def folds_case() -> bool:
+    return os.path.normcase("A") != "A"
+
+
+@functools.cache
+def repo_files(folder: str) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
+    pre = folder + "/" if folder and not folder.endswith("/") else folder
+
+    def git(*args: str, stdin: bytes = b"", ok: tuple[int, ...] = (0,)) -> list[str]:
+        try:
+            done = subprocess.run(
+                ["git", "-C", folder or ".", *args],
+                input=stdin,
+                capture_output=True,
+            )
+        except FileNotFoundError:
+            raise
+        except OSError as err:
+            sys.exit(
+                f"git {args[0]} could not run in {folder or '.'} ({err}); "
+                "nothing drawn. --no-ignore skips it"
+            )
+        if done.returncode not in ok:
+            err = done.stderr.decode("utf-8", errors="replace").strip()
+            sys.exit(
+                f"git {args[0]} failed in {folder or '.'} ({err}); nothing drawn. "
+                "--no-ignore skips it"
+            )
+        return [os.fsdecode(e) for e in done.stdout.split(b"\0") if e]
+
+    try:
+        kept = git("ls-files", "-z", "--cached", "--others", "--exclude-standard")
+        folders = git(
+            "ls-files",
+            "-z",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--directory",
+        )
+        quiet = [f for f in folders if not f.endswith("/")]
+        folders = [f for f in folders if f.endswith("/")]
+        if folders:
+            ruled = set(
+                git(
+                    "check-ignore",
+                    "-z",
+                    "--stdin",
+                    stdin="\0".join(folders).encode(),
+                    ok=(0, 1),
+                )
+            )
+            for f in folders:
+                if f in ruled:
+                    quiet.append(f)
+                else:
+                    quiet += git(
+                        "ls-files",
+                        "-z",
+                        "--others",
+                        "--ignored",
+                        "--exclude-standard",
+                        "--",
+                        ":(literal)" + f,
+                    )
+    except FileNotFoundError:
+        return None
+    kept = [pre + f for f in kept]
+    quiet = [pre + f for f in quiet]
+    names = []
+    for entry in dict.fromkeys(kept):
+        inner = entry.rstrip("/")
+        if entry.endswith("/") or os.path.exists(os.path.join(inner, ".git")):
+            nested = repo_files(inner)
+            if nested is None:
+                return None
+            names += nested[0]
+            quiet += nested[1]
+        else:
+            names.append(entry)
+    return tuple(names), tuple(quiet)
+
+
+def walk(folder: str, levels: int | None, git: bool, quiet: list[str]) -> list[str]:
+    pre = folder + "/" if folder and not folder.endswith("/") else folder
+    out: list[str] = []
+    try:
+        entries = list(os.scandir(folder or "."))
+    except OSError:
+        return out
+    for e in entries:
+        path = pre + e.name
+        if e.name == ".git":
+            continue
+        if not e.is_dir(follow_symlinks=False):
+            out.append(path)
+        elif levels is None or levels > 1:
+            below = None if levels is None else levels - 1
+            nested = (
+                repo_files(path) if git and os.path.exists(e.path + "/.git") else None
+            )
+            if nested is not None:
+                out += nested[0]
+                quiet += nested[1]
+            else:
+                out += walk(
+                    path, below, git and not os.path.exists(e.path + "/.git"), quiet
+                )
+    return out
+
+
 def ignored(names: set[str]) -> set[str]:
     by_repo: dict[str, dict[str, str]] = {}
     for name in names:
@@ -351,8 +513,13 @@ def ignored(names: set[str]) -> set[str]:
                 input="\0".join(asked).encode(),
                 capture_output=True,
             )
-        except OSError:
+        except FileNotFoundError:
             break
+        except OSError as err:
+            sys.exit(
+                f"git check-ignore could not run in {top} ({err}); nothing drawn. "
+                "--no-ignore skips it"
+            )
         if done.returncode not in (0, 1):
             err = done.stderr.decode("utf-8", errors="replace").strip()
             sys.exit(
@@ -759,6 +926,128 @@ def neighbours(sid: int, n: int, u: int, cum: list[int], seed: int) -> set[int]:
         st, x = smix(st)
         out.add(((x >> 32) * n) >> 32)
     return out
+
+
+_re_setops_sub = re.compile(r"([&~|])").sub
+_re_escape = functools.lru_cache(maxsize=512)(re.escape)
+
+
+def glob_translate(
+    pat: str,
+    *,
+    recursive: bool = False,
+    include_hidden: bool = False,
+    seps: str | tuple[str, ...] | None = None,
+) -> str:
+    if not seps:
+        if os.path.altsep:
+            seps = (os.path.sep, os.path.altsep)
+        else:
+            seps = os.path.sep
+    escaped_seps = "".join(map(re.escape, seps))
+    any_sep = f"[{escaped_seps}]" if len(seps) > 1 else escaped_seps
+    not_sep = f"[^{escaped_seps}]"
+    if include_hidden:
+        one_last_segment = f"{not_sep}+"
+        one_segment = f"{one_last_segment}{any_sep}"
+        any_segments = f"(?:.+{any_sep})?"
+        any_last_segments = ".*"
+    else:
+        one_last_segment = f"[^{escaped_seps}.]{not_sep}*"
+        one_segment = f"{one_last_segment}{any_sep}"
+        any_segments = f"(?:{one_segment})*"
+        any_last_segments = f"{any_segments}(?:{one_last_segment})?"
+
+    results = []
+    parts = re.split(any_sep, pat)
+    last_part_idx = len(parts) - 1
+    for idx, part in enumerate(parts):
+        if part == "*":
+            results.append(one_segment if idx < last_part_idx else one_last_segment)
+        elif recursive and part == "**":
+            if idx < last_part_idx:
+                if parts[idx + 1] != "**":
+                    results.append(any_segments)
+            else:
+                results.append(any_last_segments)
+        else:
+            if part:
+                if not include_hidden and part[0] in "*?":
+                    results.append(r"(?!\.)")
+                results.extend(fn_translate(part, f"{not_sep}*", not_sep))
+            if idx < last_part_idx:
+                results.append(any_sep)
+    res = "".join(results)
+    return rf"(?s:{res})\Z"
+
+
+def fn_translate(pat: str, star: str, question_mark: str) -> list[str]:
+    res: list[str] = []
+    add = res.append
+    i, n = 0, len(pat)
+    while i < n:
+        c = pat[i]
+        i = i + 1
+        if c == "*":
+            add(star)
+            while i < n and pat[i] == "*":
+                i += 1
+        elif c == "?":
+            add(question_mark)
+        elif c == "[":
+            j = i
+            if j < n and pat[j] == "!":
+                j = j + 1
+            if j < n and pat[j] == "]":
+                j = j + 1
+            while j < n and pat[j] != "]":
+                j = j + 1
+            if j >= n:
+                add("\\[")
+            else:
+                stuff = pat[i:j]
+                if "-" not in stuff:
+                    stuff = stuff.replace("\\", r"\\")
+                else:
+                    chunks = []
+                    k = i + 2 if pat[i] == "!" else i + 1
+                    while True:
+                        k = pat.find("-", k, j)
+                        if k < 0:
+                            break
+                        chunks.append(pat[i:k])
+                        i = k + 1
+                        k = k + 3
+                    chunk = pat[i:j]
+                    if chunk:
+                        chunks.append(chunk)
+                    else:
+                        chunks[-1] += "-"
+                    for k in range(len(chunks) - 1, 0, -1):
+                        if chunks[k - 1][-1] > chunks[k][0]:
+                            chunks[k - 1] = chunks[k - 1][:-1] + chunks[k][1:]
+                            del chunks[k]
+                    stuff = "-".join(
+                        s.replace("\\", r"\\").replace("-", r"\-") for s in chunks
+                    )
+                i = j + 1
+                if not stuff:
+                    add("(?!)")
+                elif stuff == "!":
+                    add(".")
+                else:
+                    stuff = _re_setops_sub(r"\\\1", stuff)
+                    if stuff[0] == "!":
+                        stuff = "^" + stuff[1:]
+                    elif stuff[0] in ("^", "["):
+                        stuff = "\\" + stuff
+                    add(f"[{stuff}]")
+        else:
+            add(_re_escape(c))
+    return res
+
+
+translate = getattr(glob, "translate", None) or glob_translate
 
 
 if __name__ == "__main__":
