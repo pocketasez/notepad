@@ -545,7 +545,9 @@ def progress(msg: str, cols: int) -> None:
 
 
 def manifest(args: list[str], names: list[str], cols: int, lines: int) -> bytes:
+    cwd = os.getcwd()
     repo = git_info(names)
+    here = repo.pop("", None) if repo is not None else None
     entries = []
     for name in names:
         with open(name, "rb") as fh:
@@ -562,11 +564,12 @@ def manifest(args: list[str], names: list[str], cols: int, lines: int) -> bytes:
         "manifest": 1,
         "duh": {"python": sys.version.split()[0]},
         "argv": args,
-        "cwd": os.getcwd(),
+        "cwd": cwd,
         "started": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
         "window": [cols, lines],
         "warnings": WARNINGS,
-        "git": repo and repo.pop("", None),
+        "git": here,
+        "repos": repos_info(names, cwd, here),
         "files": entries,
     }
     return (json.dumps(body, indent=1) + "\n").encode()
@@ -576,17 +579,10 @@ def git_info(names: list[str]) -> dict | None:
     prefix = git("rev-parse", "--show-prefix")
     if prefix is None:
         return None
-    head = git("rev-parse", "--verify", "-q", "HEAD")
-    top = git("rev-parse", "--show-toplevel")
-    info: dict = {
-        "": {
-            "top": top and top.replace("\\", "/").rsplit("/", 1)[-1],
-            "head": head,
-            "committed": head and git("log", "-1", "--format=%cI"),
-            "authored": head and git("log", "-1", "--format=%aI"),
-            "branch": head and git("rev-parse", "--abbrev-ref", "HEAD"),
-        }
-    }
+    here = repo_meta(".")
+    if here is None:
+        return None
+    info: dict = {"": here}
     hashes = {}
     for entry in (git("ls-tree", "-r", "-z", "--full-tree", "HEAD") or "").split("\0"):
         if "\t" in entry:
@@ -615,6 +611,52 @@ def git_info(names: list[str]) -> dict | None:
             }
         info[name] = state
     return info
+
+
+def repos_info(names: list[str], cwd: str, here: dict | None = None) -> dict[str, dict]:
+    tops: dict[str, str] = {}
+    for name in names:
+        top = repo_top(os.path.dirname(os.path.abspath(name)))
+        if top:
+            tops.setdefault(os.path.normcase(top), top)
+    found = repo_top(os.path.abspath(cwd)) if here is not None else None
+    cwd_top = os.path.normcase(found) if found else None
+    out: dict[str, dict] = {}
+    for norm, top in sorted(tops.items(), key=lambda kv: repo_key(kv[1], cwd)):
+        meta = here if norm == cwd_top else repo_meta(top)
+        if meta is not None:
+            out[repo_key(top, cwd)] = meta
+    return out
+
+
+def repo_meta(folder: str) -> dict | None:
+    top = git("-C", folder, "rev-parse", "--show-toplevel")
+    if top is None:
+        return None
+    short = git("-C", folder, "rev-parse", "--short", "HEAD")
+    head = committed = authored = branch = None
+    if short:
+        parts = (git("-C", folder, "log", "-1", "--format=%H%n%cI%n%aI") or "").split(
+            "\n"
+        )
+        if len(parts) == 3:
+            head, committed, authored = parts
+        branch = git("-C", folder, "rev-parse", "--abbrev-ref", "HEAD")
+    return {
+        "top": top.replace("\\", "/").rsplit("/", 1)[-1],
+        "head": head,
+        "short": short,
+        "committed": committed,
+        "authored": authored,
+        "branch": branch,
+    }
+
+
+def repo_key(top: str, cwd: str) -> str:
+    try:
+        return os.path.relpath(top, cwd).replace(os.sep, "/")
+    except ValueError:
+        return top.replace("\\", "/").rsplit("/", 1)[-1]
 
 
 def git(*args: str) -> str | None:
